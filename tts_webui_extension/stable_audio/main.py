@@ -262,6 +262,8 @@ def get_ckpt_path(name):
 
 def download_pretrained_model(name: str, token: str):
     local_dir = get_local_dir(name)
+    if token == "":
+        token = None
 
     model_config_path = hf_hub_download(
         name,
@@ -453,7 +455,7 @@ Recommended models:
     )
     pretrained_name_text = gr.Textbox(
         label="HuggingFace repo name, e.g. stabilityai/stable-audio-open-1.0",
-        value="",
+        value="audo/stable-audio-open-1.0",
     )
     token_text = gr.Textbox(
         label="HuggingFace Token (Optional, but needed for some non-public models)",
