@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tts_webui_extension.stable_audio"
-version = "0.1.2"
+version = "0.2.0"
 description = "Stable Audio is a text-to-audio model for generating high-quality music and sound effects"
 authors = [
     {name = "rsxdalv"}
@@ -29,6 +29,9 @@ Homepage = "https://github.com/rsxdalv/tts_webui_extension.stable_audio"
 
 [tool.setuptools]
 include-package-data = true
+
+[tool.setuptools.package-data]
+"tts_webui_extension.stable_audio" = ["ui/*.json", "ui/*.js"]
 
 [tool.setuptools.packages.find]
 # This will find all namespace packages automatically

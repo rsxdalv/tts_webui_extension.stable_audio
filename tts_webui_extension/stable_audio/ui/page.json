@@ -1,0 +1,164 @@
+{
+  "schema": 1,
+  "id": "stable-audio",
+  "title": "Stable Audio",
+  "state": {
+    "seed": 0,
+    "use_random_seed": true,
+    "text": "lofi hip hop beats to relax/study to",
+    "negative_prompt": "",
+    "seconds_start": 0,
+    "seconds_total": 60,
+    "cfg_scale": 7,
+    "steps": 100,
+    "preview_every": 0,
+    "sampler_type": "dpmpp-3m-sde",
+    "sigma_min": 0.03,
+    "sigma_max": 500,
+    "cfg_rescale": 0,
+    "use_init": false,
+    "init_audio": "",
+    "init_noise_level": 0.1
+  },
+  "history": "stable-audio",
+  "data": {},
+  "calls": {
+    "ext": [
+      "generate"
+    ],
+    "host": [],
+    "logic": []
+  },
+  "root": {
+    "type": "div",
+    "children": [
+      {
+        "type": "div",
+        "props": {
+          "className": "grid grid-cols-1 gap-4 p-4"
+        },
+        "children": [
+          {
+            "type": "div",
+            "props": {
+              "className": "grid grid-cols-2 gap-4"
+            },
+            "children": [
+              {
+                "type": "div",
+                "props": {
+                  "className": "flex flex-col gap-2"
+                },
+                "children": [
+                  {
+                    "type": "TextArea",
+                    "props": {
+                      "bind": "text",
+                      "label": "Text"
+                    }
+                  },
+                  {
+                    "type": "TextArea",
+                    "props": {
+                      "bind": "negative_prompt",
+                      "label": "Negative Prompt"
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "div",
+                "props": {
+                  "className": "grid grid-cols-2 gap-2"
+                },
+                "children": [
+                  {
+                    "type": "div",
+                    "props": {
+                      "className": "cell flex flex-col gap-2"
+                    },
+                    "children": [
+                      {
+                        "type": "Slider",
+                        "props": {
+                          "bind": "seconds_start",
+                          "label": "Seconds Start",
+                          "min": 0,
+                          "max": 512,
+                          "step": 1
+                        }
+                      },
+                      {
+                        "type": "Slider",
+                        "props": {
+                          "bind": "seconds_total",
+                          "label": "Seconds Total",
+                          "min": 0,
+                          "max": 512,
+                          "step": 1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "type": "div",
+                    "props": {
+                      "className": "cell flex justify-center gap-2"
+                    },
+                    "children": [
+                      {
+                        "type": "Slider",
+                        "props": {
+                          "bind": "cfg_scale",
+                          "label": "CFG Scale",
+                          "min": 0,
+                          "max": 50,
+                          "step": 0.01,
+                          "decimals": 2,
+                          "orientation": "vertical",
+                          "className": "h-40"
+                        }
+                      },
+                      {
+                        "type": "Slider",
+                        "props": {
+                          "bind": "steps",
+                          "label": "Steps",
+                          "min": 0,
+                          "max": 500,
+                          "step": 1,
+                          "orientation": "vertical",
+                          "className": "h-40"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "div",
+            "props": {
+              "className": "flex gap-2"
+            },
+            "children": [
+              {
+                "type": "AudioOutput",
+                "props": {
+                  "label": "Stable Audio Output"
+                }
+              },
+              {
+                "type": "HyperParameters"
+              }
+            ]
+          },
+          {
+            "type": "History"
+          }
+        ]
+      }
+    ]
+  }
+}
