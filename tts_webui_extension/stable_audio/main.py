@@ -17,6 +17,80 @@ LOCAL_DIR_BASE = os.path.join("data", "models", "stable-audio")
 LOCAL_DIR_BASE_ABSOLUTE = get_path_from_root(*LOCAL_DIR_BASE.split(os.path.sep))
 OUTPUT_DIR = os.path.join("outputs-rvc", "Stable Audio")
 
+# What the loaded model is. sample_rate and sample_size are module globals read by generate_cond; they are set from the
+# model's own config when a model is loaded (Open 1.0: 44100 / 2097152, Open Small: 44100 / 524288), never assumed.
+loaded_name = None
+loaded_config = None
+loaded_half = None
+last_run = {}
+
+
+def default_half():
+    """fp16 only where it is fast: a GPU of compute capability 7.0 or newer. Pascal (GTX 10xx) runs fp16 at 1/64 of
+    its fp32 rate, so half precision is off there (it also breaks init audio and inpainting, see the page's note)."""
+    try:
+        return bool(torch.cuda.is_available() and torch.cuda.get_device_capability(0)[0] >= 7)
+    except Exception:
+        return False
+
+
+def model_defaults(cfg):
+    """Sampler settings the model was trained to be run with, from its own config (training.demo)."""
+    cfg = cfg or {}
+    flow = (cfg.get("model", {}).get("diffusion", {}) or {}).get("diffusion_objective") == "rf_denoiser"
+    demo = (cfg.get("training", {}) or {}).get("demo", {}) or {}
+    if flow:
+        cfgs = demo.get("demo_cfg_scales") or [1]
+        return {"sampler_type": "pingpong", "steps": int(demo.get("demo_steps") or 8), "cfg_scale": float(cfgs[0]), "sigma_max": 1.0}
+    return {"sampler_type": "dpmpp-3m-sde", "steps": 100, "cfg_scale": 7.0, "sigma_max": 500.0}
+
+
+def has_condition(cfg, name):
+    configs = ((cfg or {}).get("model", {}).get("conditioning", {}) or {}).get("configs", [])
+    return any(c.get("id") == name for c in configs)
+
+
+def apply_model_config(cfg):
+    global sample_rate, sample_size
+    sample_rate = int(cfg["sample_rate"])
+    sample_size = int(cfg["sample_size"])
+
+
+def status():
+    """What the page shows: the models on disk and what is loaded, with the loaded model's limits and defaults."""
+    cfg = loaded_config
+    return {
+        "models": get_model_list(),
+        "loaded": loaded_name,
+        "half": loaded_half,
+        "default_half": default_half(),
+        "sample_rate": int(cfg["sample_rate"]) if cfg else None,
+        "seconds_max": int(cfg["sample_size"]) // int(cfg["sample_rate"]) if cfg else None,
+        "seconds_start": has_condition(cfg, "seconds_start") if cfg else None,
+        "defaults": model_defaults(cfg) if cfg else None,
+        "last_run": last_run,
+        "cuda": torch.cuda.is_available(),
+    }
+
+
+def _log_generation(started, samples, rate, steps):
+    import time
+
+    took = time.perf_counter() - started
+    seconds = samples / rate
+    peak = torch.cuda.max_memory_allocated() / 1e9 if torch.cuda.is_available() else None
+    last_run.update(
+        {
+            "compute_seconds": round(took, 3),
+            "audio_seconds": round(seconds, 3),
+            "rtf": round(took / seconds, 4) if seconds else None,
+            "steps": steps,
+            "peak_vram_gb": round(peak, 3) if peak is not None else None,
+            "half": loaded_half,
+        }
+    )
+    print(f"stable_audio: {last_run}")
+
 
 def generate_cond(
     prompt,
@@ -55,9 +129,12 @@ def generate_cond(
 
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
+        torch.cuda.reset_peak_memory_stats()
     gc.collect()
 
     print(f"Prompt: {prompt}")
+    import time
+    started = time.perf_counter()
 
     global preview_images
     preview_images = []
@@ -65,22 +142,13 @@ def generate_cond(
         preview_every = None
 
     # Return fake stereo audio
-    conditioning = [
-        {
-            "prompt": prompt,
-            "seconds_start": seconds_start,
-            "seconds_total": seconds_total,
-        }
-    ] * batch_size
+    cond = {"prompt": prompt, "seconds_total": seconds_total}
+    if has_condition(loaded_config, "seconds_start"):
+        cond["seconds_start"] = seconds_start
+    conditioning = [cond] * batch_size
 
     if negative_prompt:
-        negative_conditioning = [
-            {
-                "prompt": negative_prompt,
-                "seconds_start": seconds_start,
-                "seconds_total": seconds_total,
-            }
-        ] * batch_size
+        negative_conditioning = [{**cond, "prompt": negative_prompt}] * batch_size
     else:
         negative_conditioning = None
 
@@ -88,11 +156,19 @@ def generate_cond(
     device = next(model.parameters()).device
 
     seed = int(seed)
+    if sampler_type == "pingpong":
+        # flow models (Open Small) walk sigma from 1 to 0; the page's older default of 500 is for the v-diffusion samplers
+        sigma_max = min(float(sigma_max), 1.0)
 
     if not use_init:
         init_audio = None
 
-    input_sample_size = sample_size
+    # The window follows the request: a 5 s sound effect does not pay for the model's whole window (47 s for
+    # Open 1.0, 11.9 s for Open Small). It is rounded up to the model's minimum input length and capped at the
+    # model's own sample_size; the result is trimmed back to the requested length below.
+    wanted = int(seconds_total * sample_rate) if seconds_total else sample_size
+    step = int(getattr(model, "min_input_length", 0) or 1)
+    input_sample_size = min(sample_size, max(step, -(-wanted // step) * step))
 
     if init_audio is not None:
         in_sr, init_audio = init_audio
@@ -160,6 +236,8 @@ def generate_cond(
     )
 
     # Convert to WAV file
+    if seconds_total:
+        audio = audio[..., : int(seconds_total * sample_rate)]
     audio = rearrange(audio, "b d n -> d (b n)")
     audio = (
         audio.to(torch.float32)
@@ -170,6 +248,7 @@ def generate_cond(
         .cpu()
     )
     torchaudio.save("output.wav", audio, sample_rate)
+    _log_generation(started, audio.shape[-1], sample_rate, steps)
 
     # Let's look at a nice spectrogram too
     audio_spectrogram = audio_spectrogram_image(audio, sample_rate=sample_rate)
@@ -326,10 +405,45 @@ def load_model_config(model_name):
 
 
 def unload_model():
-    from stable_audio_tools.interface.gradio import model, model_type
+    """Drop the loaded model and give the GPU memory back (the old version only deleted local names)."""
+    global loaded_name, loaded_config, loaded_half
+    import gc
+    import stable_audio_tools.interface.gradio as sat
 
-    del model, model_type
-    torch.cuda.empty_cache()
+    sat.model = None
+    sat.model_type = None
+    loaded_name = loaded_config = loaded_half = None
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+    return status()
+
+
+def load_model_by_name(model_name, model_half=None):
+    """Load a downloaded model, set the window from its config, and answer the status."""
+    global loaded_name, loaded_config, loaded_half
+    if not model_name:
+        raise gr.Error("Choose a model first (download one in the Model Download tab).")
+    if model_half is None:
+        model_half = default_half()
+    from stable_audio_tools.interface.gradio import load_model
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    cfg = load_model_config(model_name)
+    if cfg.get("model_type") != "diffusion_cond":
+        raise gr.Error("Only diffusion_cond models are supported")
+    unload_model()
+    load_model(
+        model_config=cfg,
+        model_ckpt_path=get_ckpt_path(model_name),
+        pretrained_name=None,
+        pretransform_ckpt_path=None,
+        model_half=bool(model_half),
+        device=device,  # type: ignore
+    )
+    apply_model_config(cfg)
+    loaded_name, loaded_config, loaded_half = model_name, cfg, bool(model_half)
+    return status()
 
 
 def stable_audio_ui():
@@ -341,41 +455,10 @@ def stable_audio_ui():
     pretrained_name = None
 
     def load_model_helper(model_name, model_half):
-        if model_name == None:
-            return model_name
-
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        from stable_audio_tools.interface.gradio import load_model
-
-        _, model_config_new = load_model(
-            model_config=load_model_config(model_name),
-            model_ckpt_path=get_ckpt_path(model_name),
-            pretrained_name=None,
-            pretransform_ckpt_path=pretransform_ckpt_path,
-            model_half=model_half,
-            device=device,  # type: ignore
-        )
-
-        model_type = model_config_new["model_type"]  # type: ignore
-
-        if model_type != "diffusion_cond":
-            gr.Error("Only diffusion_cond models are supported")
-            raise Exception("Only diffusion_cond models are supported")
-
-        # if model_type == "diffusion_cond":
-        #     ui = create_txt2audio_ui(model_config)
-        # elif model_type == "diffusion_uncond":
-        #     ui = create_diffusion_uncond_ui(model_config)
-        # elif model_type == "autoencoder" or model_type == "diffusion_autoencoder":
-        #     ui = create_autoencoder_ui(model_config)
-        # elif model_type == "diffusion_prior":
-        #     ui = create_diffusion_prior_ui(model_config)
-        # elif model_type == "lm":
-        #     ui = create_lm_ui(model_config)
-
-        return model_name
+        return model_name, load_model_by_name(model_name, model_half)
 
     def model_select_ui():
+        status_json = gr.JSON(visible=False)
         with gr.Row():
             with gr.Column():
                 with gr.Row():
@@ -395,8 +478,9 @@ def stable_audio_ui():
                     )
                 with gr.Row():
                     load_model_button = gr.Button(value="Load model")
-                    gr.Button("Unload model (not 100%)").click(
+                    gr.Button("Unload model").click(
                         fn=unload_model,
+                        outputs=[status_json],
                         api_name="stable_audio_unload_model",
                     )
 
@@ -412,14 +496,17 @@ def stable_audio_ui():
                 )
                 half_checkbox = gr.Checkbox(
                     label="Use half precision when loading the model",
-                    value=True,
+                    value=default_half(),
                 )
 
             load_model_button.click(
                 fn=load_model_helper,
                 inputs=[model_select, half_checkbox],
-                outputs=[model_select],
+                outputs=[model_select, status_json],
+                api_name="stable_audio_load_model",
             )
+            status_button = gr.Button("Status", visible=False)
+            status_button.click(fn=status, outputs=[status_json], api_name="stable_audio_status")
 
             
 
@@ -691,6 +778,7 @@ def create_sampling_ui(model_config, inpainting=False):
                     sampler_type_dropdown = gr.Dropdown(
                         [
                             "dpmpp-2m-sde",
+                            "pingpong",
                             "dpmpp-3m-sde",
                             "k-heun",
                             "k-lms",
