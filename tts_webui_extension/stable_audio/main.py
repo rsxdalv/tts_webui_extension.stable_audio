@@ -1,5 +1,6 @@
 import os
 import json
+import scipy.io.wavfile as wavfile
 from gradio_iconbutton import IconButton
 import numpy as np
 import torch
@@ -247,7 +248,8 @@ def generate_cond(
         .to(torch.int16)
         .cpu()
     )
-    torchaudio.save("output.wav", audio, sample_rate)
+    # scipy, not torchaudio.save: torchaudio 2.11 saves through torchcodec, which needs FFmpeg DLLs on PATH
+    wavfile.write("output.wav", sample_rate, audio.T.numpy())
     _log_generation(started, audio.shape[-1], sample_rate, steps)
 
     # Let's look at a nice spectrogram too
@@ -568,7 +570,6 @@ Recommended models:
     )
 
 
-import scipy.io.wavfile as wavfile
 from tts_webui.utils.date import get_date_string
 
 
