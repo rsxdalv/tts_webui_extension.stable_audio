@@ -157,6 +157,11 @@ def generate_cond(
     device = next(model.parameters()).device
 
     seed = int(seed)
+    if seed < 0:
+        # chosen here: stable-audio-tools draws it with numpy up to 2**32, which overflows int32 on Windows
+        import random
+
+        seed = random.randint(0, 2**31 - 1)
     if sampler_type == "pingpong":
         # flow models (Open Small) walk sigma from 1 to 0; the page's older default of 500 is for the v-diffusion samplers
         sigma_max = min(float(sigma_max), 1.0)
@@ -341,7 +346,23 @@ def get_ckpt_path(name):
             )
 
 
+def gated_message(name):
+    return (
+        f"{name} is gated or private. Sign in at https://huggingface.co/{name}, accept its terms on that page, "
+        "then paste a read token of that account into the token field."
+    )
+
+
 def download_pretrained_model(name: str, token: str):
+    from huggingface_hub.utils import GatedRepoError
+
+    try:
+        return _download_pretrained_model(name, token)
+    except GatedRepoError:
+        raise gr.Error(gated_message(name))
+
+
+def _download_pretrained_model(name: str, token: str):
     local_dir = get_local_dir(name)
     if token == "":
         token = None
@@ -367,6 +388,10 @@ def download_pretrained_model(name: str, token: str):
             token=token,
         )
     except Exception as e:
+        from huggingface_hub.utils import EntryNotFoundError
+
+        if not isinstance(e, EntryNotFoundError):
+            raise
         print(f"Downloading {name} model.ckpt")
         ckpt_path = hf_hub_download(
             name,
@@ -382,10 +407,12 @@ def download_pretrained_model(name: str, token: str):
 
 def get_model_list():
     try:
+        # only folders that can be loaded: a config and a checkpoint (an unfinished download is not a model)
         return [
             x
             for x in os.listdir(LOCAL_DIR_BASE)
-            if os.path.isdir(os.path.join(LOCAL_DIR_BASE, x))
+            if os.path.isfile(os.path.join(LOCAL_DIR_BASE, x, "model_config.json"))
+            and any(os.path.isfile(os.path.join(LOCAL_DIR_BASE, x, f)) for f in ("model.safetensors", "model.ckpt"))
         ]
     except FileNotFoundError as e:
         print(e)
@@ -537,14 +564,18 @@ Models can be found on the [HuggingFace model hub](https://huggingface.co/models
 
 Recommended models:
 
-- voices: RoyalCities/Vocal_Textures_Main
-- piano: RoyalCities/RC_Infinite_Pianos
-- original: stabilityai/stable-audio-open-1.0
+- stabilityai/stable-audio-open-small (11 s, sound effects, runs on an 8 GB GPU)
+- stabilityai/stable-audio-open-1.0 (47 s)
+- community fine-tunes, e.g. RoyalCities/Vocal_Textures_Main, RoyalCities/RC_Infinite_Pianos (their own licences)
+
+Stability AI's models are gated: accept the terms on the model page while signed in, then paste a read token below.
+Their weights are under the [Stability AI Community License](https://stability.ai/community-license-agreement)
+(free below US$1,000,000 of annual revenue, otherwise a licence from Stability AI is needed). Powered by Stability AI.
         """
     )
     pretrained_name_text = gr.Textbox(
         label="HuggingFace repo name, e.g. stabilityai/stable-audio-open-1.0",
-        value="audo/stable-audio-open-1.0",
+        value="stabilityai/stable-audio-open-small",
     )
     token_text = gr.Textbox(
         label="HuggingFace Token (Optional, but needed for some non-public models)",
@@ -552,11 +583,15 @@ Recommended models:
         value="",
     )
     download_btn = gr.Button("Download")
+    def download_and_report(name, token):
+        download_pretrained_model(name.strip(), token.strip())
+        return name
+
     download_btn.click(
-        download_pretrained_model,
+        download_and_report,
         inputs=[pretrained_name_text, token_text],
         outputs=[pretrained_name_text],
-        api_name="model_download",
+        api_name="stable_audio_model_download",
     )
 
     gr.Markdown(

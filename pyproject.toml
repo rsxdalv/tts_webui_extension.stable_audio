@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tts_webui_extension.stable_audio"
-version = "0.2.0"
+version = "0.3.0"
 description = "Stable Audio is a text-to-audio model for generating high-quality music and sound effects"
 authors = [
     {name = "rsxdalv"}
@@ -17,8 +17,11 @@ classifiers = [
 ]
 dependencies = [
     "stable-audio-tools @ https://github.com/rsxdalv/stable-audio-tools/releases/download/v0.0.23/stable_audio_tools-0.0.23-py3-none-any.whl",
-    "tts-webui.descript-audiotools>=0.7.5",
-    "protobuf==4.25.3",
+    # No protobuf pin and no second audiotools: stable-audio-tools -> descript-audio-codec -> descript-audiotools needs
+    # protobuf < 3.20, so a pin of 4.x cannot resolve. tensorboard 2.17+ needs a newer protobuf at import.
+    "tensorboard<2.17",
+    # stable-audio-tools pins wandb 0.15.4, which uses sentry_sdk.Hub (gone in 2.x)
+    "sentry-sdk<2",
     "setuptools<70.0.0",
     "sentencepiece==0.2.0",
     "aeiou",

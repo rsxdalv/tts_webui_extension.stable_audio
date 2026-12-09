@@ -78,13 +78,6 @@
                     }
                   },
                   {
-                    "type": "Toggle",
-                    "props": {
-                      "bind": "half",
-                      "label": "Half precision (fast on RTX/Ampere, slow on GTX 10xx)"
-                    }
-                  },
-                  {
                     "type": "Button",
                     "props": {
                       "icon": "download",
@@ -151,6 +144,13 @@
                 ]
               },
               {
+                "type": "Toggle",
+                "props": {
+                  "bind": "half",
+                  "label": "Half precision (less GPU memory)"
+                }
+              },
+              {
                 "type": "Text",
                 "props": {
                   "value": "$data.status.loaded ? 'Loaded: ' + $data.status.loaded + ', up to ' + $data.status.seconds_max + ' s' + ($data.status.half ? ', half precision' : ', full precision') : 'No model loaded. Download one below, then Load it.'"
@@ -192,10 +192,8 @@
                       "onClick": {
                         "call": "ext:download",
                         "args": {
-                          "model_type": "'stable-audio'",
                           "repo": "repo",
-                          "token": "token",
-                          "files": "'model_config.json,model.safetensors'"
+                          "token": "token"
                         },
                         "then": [
                           {
@@ -216,7 +214,7 @@
               {
                 "type": "small",
                 "children": [
-                  "Stability AI models are gated: sign in at huggingface.co, accept the model terms on its page, then paste a read token here. The weights are under the Stability AI Community License (free below US$1M annual revenue, otherwise a licence from Stability AI is needed)."
+                  "Stability AI models are gated: sign in at huggingface.co, accept the model terms on its page, then paste a read token here. The weights are under the Stability AI Community License (free below US$1M annual revenue, otherwise a licence from Stability AI is needed). Powered by Stability AI."
                 ]
               }
             ]
